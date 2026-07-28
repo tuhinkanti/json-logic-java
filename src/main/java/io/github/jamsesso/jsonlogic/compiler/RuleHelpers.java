@@ -352,37 +352,50 @@ public final class RuleHelpers {
       if (strKey.isEmpty()) {
         return data;
       }
-      final String[] parts = strKey.split("\\.", -1);
-      Object cur = data;
-      for (final String part : parts) {
-        if (cur == null) {
-          return null;
-        }
-        if (ArrayLike.isEligible(cur)) {
-          try {
-            final List<Object> list = ArrayLike.toList(cur);
-            final int idx = Integer.parseInt(part);
-            if (idx < 0 || idx >= list.size()) {
-              return defaultValue;
-            }
-            cur = list.get(idx);
-          } catch (NumberFormatException ex) {
-            throw new JsonLogicEvaluationException(ex, "[0]");
-          }
-        } else if (cur instanceof Map) {
-          final Map<?, ?> map = (Map<?, ?>) cur;
-          if (!map.containsKey(part)) {
-            return defaultValue;
-          }
-          final Object raw = map.get(part);
-          cur = (raw instanceof Number) ? ((Number) raw).doubleValue() : raw;
-        } else {
-          return null;
-        }
-      }
-      return cur;
+      return resolveVarPath(data, strKey.split("\\.", -1), defaultValue);
     }
     return defaultValue;
+  }
+
+  /**
+   * Resolves a variable using a path that was split when a rule was compiled.
+   *
+   * <p>This avoids reparsing literal dotted paths on every evaluation. The path must contain
+   * at least one element; callers resolving an empty string should return {@code data} directly.
+   */
+  public static Object resolveVarPath(Object data, String[] path, Object defaultValue)
+      throws JsonLogicEvaluationException {
+    if (data == null) {
+      return defaultValue;
+    }
+    Object cur = data;
+    for (final String part : path) {
+      if (cur == null) {
+        return null;
+      }
+      if (ArrayLike.isEligible(cur)) {
+        try {
+          final List<Object> list = ArrayLike.toList(cur);
+          final int idx = Integer.parseInt(part);
+          if (idx < 0 || idx >= list.size()) {
+            return defaultValue;
+          }
+          cur = list.get(idx);
+        } catch (NumberFormatException ex) {
+          throw new JsonLogicEvaluationException(ex, "[0]");
+        }
+      } else if (cur instanceof Map) {
+        final Map<?, ?> map = (Map<?, ?>) cur;
+        final Object raw = map.get(part);
+        if (raw == null && !map.containsKey(part)) {
+          return defaultValue;
+        }
+        cur = (raw instanceof Number) ? ((Number) raw).doubleValue() : raw;
+      } else {
+        return null;
+      }
+    }
+    return cur;
   }
 
   /**
@@ -394,6 +407,19 @@ public final class RuleHelpers {
       throws JsonLogicEvaluationException {
     try {
       return resolveVar(data, key, defaultValue);
+    } catch (JsonLogicEvaluationException e) {
+      e.prependPartialJsonPath(".var");
+      throw e;
+    }
+  }
+
+  /**
+   * Variant of {@link #resolveVarPath} used by generated code for pre-split literal paths.
+   */
+  public static Object resolveVarPathChecked(Object data, String[] path, Object defaultValue)
+      throws JsonLogicEvaluationException {
+    try {
+      return resolveVarPath(data, path, defaultValue);
     } catch (JsonLogicEvaluationException e) {
       e.prependPartialJsonPath(".var");
       throw e;

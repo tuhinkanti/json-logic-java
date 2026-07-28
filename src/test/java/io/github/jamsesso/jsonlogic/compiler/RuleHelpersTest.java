@@ -236,6 +236,15 @@ public class RuleHelpersTest {
   }
 
   @Test
+  public void resolveVarPath_nestedMapLookup() throws Exception {
+    final var inner = new HashMap<String, Object>();
+    inner.put("city", "Budapest");
+    final var data = new HashMap<String, Object>();
+    data.put("address", inner);
+    assertEquals("Budapest", resolveVarPath(data, new String[]{"address", "city"}, null));
+  }
+
+  @Test
   public void resolveVar_listIndexLookup() throws Exception {
     final List<Object> data = Arrays.asList("a", "b", "c");
     assertEquals("b", resolveVar(data, 1.0, null));

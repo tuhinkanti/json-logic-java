@@ -257,6 +257,20 @@ public class RuleSourceGeneratorTest {
         "Expected a final Object local for var 'x'");
   }
 
+  @Test
+  public void dottedVarGeneratesOneReusablePath() throws Exception {
+    final String ruleJson =
+        "{\"and\":[{\"var\":\"user.address.city\"},{\"var\":\"user.address.city\"}]}";
+    final var generator = new RuleSourceGenerator();
+    final String source = generator.generate(
+        io.github.jamsesso.jsonlogic.ast.JsonLogicParser.parse(ruleJson), "TestRule");
+
+    assertEquals(1, countOccurrences(
+        source, "private static final String[] VAR_PATH_0 = {\"user\", \"address\", \"city\"};"));
+    assertEquals(1, countOccurrences(
+        source, "resolveVarPathChecked(data, VAR_PATH_0, null)"));
+  }
+
   private static int countOccurrences(String haystack, String needle) {
     int count = 0;
     int idx = 0;

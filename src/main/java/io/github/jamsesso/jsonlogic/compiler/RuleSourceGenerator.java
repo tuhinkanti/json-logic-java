@@ -93,9 +93,8 @@ public final class RuleSourceGenerator {
 
   private int counter = 0;
   /**
-   * Static {@code Set} field declarations accumulated during generation, emitted once per
-   * class between the instance fields and the constructor.  Each entry is a complete field
-   * declaration line, e.g. {@code "  private static final Set<Object> SET_1 = Set.of(...);\n"}.
+   * Static field declarations accumulated during generation, emitted once per class between
+   * the instance fields and the constructor. Each entry is a complete field declaration line.
    */
   private final StringBuilder staticFields = new StringBuilder();
   private final StringBuilder helperMethods = new StringBuilder();
@@ -105,8 +104,10 @@ public final class RuleSourceGenerator {
    * declared field name, so identical haystacks share a single {@code Set} constant.
    */
   private final Map<String, String> setCache = new LinkedHashMap<>();
+  private final Map<String, String> varPathCache = new LinkedHashMap<>();
   private final Map<JsonLogicNode, String> bodyMethodCache = new LinkedHashMap<>();
   private final Map<JsonLogicNode, String> filterBodyMethodCache = new LinkedHashMap<>();
+  private int varPathCounter = 0;
   private boolean needsArrayLike = false;
 
   // -------------------------------------------------------------------------
@@ -344,8 +345,10 @@ public final class RuleSourceGenerator {
       // Optimisation: if the key is a plain string literal and the default is null,
       // resolve the variable once into a final local and reuse it on subsequent references.
       if (!(node.getDefaultValue() instanceof JsonLogicNull)) {
-        return "resolveVarChecked(" + dataExpr + ", " + javaStringLiteral(varName) + ", "
-            + emitExpression(node.getDefaultValue(), pre, dataExpr, path + "[1]") + ")";
+        return resolveVarCall(
+            dataExpr,
+            varName,
+            emitExpression(node.getDefaultValue(), pre, dataExpr, path + "[1]"));
       }
       if (varName.isEmpty()) {
         return dataExpr;
@@ -359,8 +362,8 @@ public final class RuleSourceGenerator {
         for (Map.Entry<String, String> aliasEntry : varScope.aliases.entrySet()) {
           final String prefix = aliasEntry.getKey() + ".";
           if (varName.startsWith(prefix)) {
-            return "resolveVarChecked(" + aliasEntry.getValue() + ", "
-                + javaStringLiteral(varName.substring(prefix.length())) + ", null)";
+            return resolveVarCall(
+                aliasEntry.getValue(), varName.substring(prefix.length()), "null");
           }
         }
         final String cached = varScope.cache.get(varName);
@@ -370,8 +373,7 @@ public final class RuleSourceGenerator {
         final String localName = freshVar("var_" + sanitize(varName));
         varScope.cache.put(varName, localName);
         varScope.preamble.append("    final Object ").append(localName)
-            .append(" = resolveVarChecked(").append(varScope.dataExpr).append(", ")
-            .append(javaStringLiteral(varName)).append(", null);\n");
+            .append(" = ").append(resolveVarCall(varScope.dataExpr, varName, "null")).append(";\n");
         return localName;
       }
       final String cached = varCache.get(varName);
@@ -384,7 +386,7 @@ public final class RuleSourceGenerator {
       final String localName = freshVar("var_" + sanitize(varName));
       varCache.put(varName, localName);
       varPreamble.append("    final Object ").append(localName)
-          .append(" = resolveVarChecked(data, ").append(javaStringLiteral(varName)).append(", null);\n");
+          .append(" = ").append(resolveVarCall("data", varName, "null")).append(";\n");
       return localName;
     }
     // General case: key is dynamic.
@@ -393,6 +395,34 @@ public final class RuleSourceGenerator {
     final int idx = fallbackNodes.size();
     fallbackNodes.add(node);
     return "fallback.evaluate(fallbackNodes[" + idx + "], " + dataExpr + ", " + javaStringLiteral(path) + ")";
+  }
+
+  private String resolveVarCall(String dataExpr, String varName, String defaultExpr) {
+    if (varName.indexOf('.') < 0) {
+      return "resolveVarChecked(" + dataExpr + ", " + javaStringLiteral(varName) + ", "
+          + defaultExpr + ")";
+    }
+    return "resolveVarPathChecked(" + dataExpr + ", " + varPathField(varName) + ", "
+        + defaultExpr + ")";
+  }
+
+  private String varPathField(String varName) {
+    final String cached = varPathCache.get(varName);
+    if (cached != null) {
+      return cached;
+    }
+    final String fieldName = "VAR_PATH_" + varPathCounter++;
+    final String[] parts = varName.split("\\.", -1);
+    staticFields.append("  private static final String[] ").append(fieldName).append(" = {");
+    for (int i = 0; i < parts.length; i++) {
+      if (i > 0) {
+        staticFields.append(", ");
+      }
+      staticFields.append(javaStringLiteral(parts[i]));
+    }
+    staticFields.append("};\n");
+    varPathCache.put(varName, fieldName);
+    return fieldName;
   }
 
   /**
